@@ -79,8 +79,9 @@
     }, 
     {
       "name": "hx-astcenc",
-      "type": "haxelib",
-      "version": null
+      "type": "git",
+      "url": "https://github.com/MAJigsaw77/hx-astcenc",
+      "branch": "main"
     }
   ]
 }
