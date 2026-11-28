@@ -79,8 +79,10 @@
     }, 
     {
       "name": "hx-astcenc",
-      "type": "haxelib",
-      "version": "1.0.0"
+      "type": "git",
+      "dir": null,
+      "ref": "main",
+      "url": "https://github.com/rainyt/hx-astcenc"
     }
   ]
 }
