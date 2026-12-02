@@ -88,6 +88,10 @@ class Character extends FlxSprite
 	public var noAntialiasing:Bool = false;
 	public var originalFlipX:Bool = false;
 	public var editorIsPlayer:Null<Bool> = null;
+		// --- RECURSOS DA CODENAME ENGINE ---
+	public var gameOverCharacter:String = 'bf-dead';
+	public var globalOffset:Array<Float> =;
+	public var playerOffsets:Bool = false;
 
 	public function new(x:Float, y:Float, ?character:String = 'bf', ?isPlayer:Bool = false)
 	{
@@ -102,32 +106,52 @@ class Character extends FlxSprite
 		{
 			//case 'your character name in case you want to hardcode them instead':
 
-			default:
+				default:
 				var characterPath:String = 'characters/$curCharacter.json';
+				var codenameXmlPath:String = 'data/characters/$curCharacter.xml';
+				var altXmlPath:String = 'characters/$curCharacter.xml';
 
-				var path:String = Paths.getPath(characterPath, TEXT, null, true);
-				#if MODS_ALLOWED
-				if (!FileSystem.exists(path))
-				#else
-				if (!Assets.exists(path))
-				#end
+				var jsonPath:String = Paths.getPath(characterPath, TEXT, null, true);
+				var xmlPath:String = Paths.getPath(codenameXmlPath, TEXT, null, true);
+				if (!#if MODS_ALLOWED FileSystem.exists(xmlPath) #else Assets.exists(xmlPath) #end)
+					xmlPath = Paths.getPath(altXmlPath, TEXT, null, true);
+
+				if (#if MODS_ALLOWED FileSystem.exists(jsonPath) #else Assets.exists(jsonPath) #end)
 				{
-					path = Paths.getSharedPath('characters/' + DEFAULT_CHARACTER + '.json'); //If a character couldn't be found, change him to BF just to prevent a crash
+					try {
+						#if MODS_ALLOWED
+						loadCharacterFile(Json.parse(File.getContent(jsonPath)));
+						#else
+						loadCharacterFile(Json.parse(Assets.getText(jsonPath)));
+						#end
+					} catch(e:Dynamic) {
+						trace('Error loading JSON character "$character": $e');
+					}
+				}
+				else if (#if MODS_ALLOWED FileSystem.exists(xmlPath) #else Assets.exists(xmlPath) #end)
+				{
+					try {
+						#if MODS_ALLOWED
+						loadCodenameXML(File.getContent(xmlPath));
+						#else
+						loadCodenameXML(Assets.getText(xmlPath));
+						#end
+					} catch(e:Dynamic) {
+						trace('Error loading Codename XML character "$character": $e');
+					}
+				}
+				else
+				{
+					var fallbackPath:String = Paths.getSharedPath('characters/' + DEFAULT_CHARACTER + '.json');
 					color = FlxColor.BLACK;
 					alpha = 0.6;
-				}
-
-				try
-				{
-					#if MODS_ALLOWED
-					loadCharacterFile(Json.parse(File.getContent(path)));
-					#else
-					loadCharacterFile(Json.parse(Assets.getText(path)));
-					#end
-				}
-				catch(e:Dynamic)
-				{
-					trace('Error loading character file of "$character": $e');
+					try {
+						#if MODS_ALLOWED
+						loadCharacterFile(Json.parse(File.getContent(fallbackPath)));
+						#else
+						loadCharacterFile(Json.parse(Assets.getText(fallbackPath)));
+						#end
+					} catch(e:Dynamic) {}
 				}
 		}
 
@@ -273,6 +297,116 @@ class Character extends FlxSprite
 		#end
 		//trace('Loaded file to character ' + curCharacter);
 	}
+		public function loadCodenameXML(rawXml:String):Void
+	{
+		var xmlRoot:Xml = Xml.parse(rawXml).firstElement();
+		if (xmlRoot == null) return;
+
+		var spriteName:String = xmlRoot.exists("sprite") ? xmlRoot.get("sprite") : curCharacter;
+		var imagePath:String = 'characters/$spriteName';
+		if (!Paths.fileExists('images/$imagePath.png', IMAGE) && Paths.fileExists('images/$spriteName.png', IMAGE))
+			imagePath = spriteName;
+
+		// Converte o XML da Codename para a estrutura nativa do seu CharacterFile!
+		var fakeJson:CharacterFile = {
+			animations: [],
+			image: imagePath,
+			scale: xmlRoot.exists("scale") ? Std.parseFloat(xmlRoot.get("scale")) : 1.0,
+			sing_duration: xmlRoot.exists("holdTime") ? Std.parseFloat(xmlRoot.get("holdTime")) : 4.0,
+			healthicon: xmlRoot.exists("icon") ? xmlRoot.get("icon") : curCharacter,
+			position: [
+				xmlRoot.exists("x") ? Std.parseFloat(xmlRoot.get("x")) : 0,
+				xmlRoot.exists("y") ? Std.parseFloat(xmlRoot.get("y")) : 0
+			],
+			camera_position: [
+				xmlRoot.exists("camx") ? Std.parseFloat(xmlRoot.get("camx")) : 0,
+				xmlRoot.exists("camy") ? Std.parseFloat(xmlRoot.get("camy")) : 0
+			],
+			flip_x: (xmlRoot.exists("flipX") && xmlRoot.get("flipX") == "true"),
+			no_antialiasing: (xmlRoot.exists("antialiasing") && xmlRoot.get("antialiasing") == "false"),
+			healthbar_colors:,
+			vocals_file: ""
+		};
+
+		if (xmlRoot.exists("color")) {
+			var parsedCol:Null<FlxColor> = FlxColor.fromString(xmlRoot.get("color"));
+			if (parsedCol != null) {
+				fakeJson.healthbar_colors = [parsedCol.red, parsedCol.green, parsedCol.blue];
+			}
+		}
+
+		if (xmlRoot.exists("gameOverChar")) gameOverCharacter = xmlRoot.get("gameOverChar");
+		playerOffsets = (xmlRoot.exists("isPlayer") && xmlRoot.get("isPlayer") == "true");
+
+		// Lê todas as tags <anim> do XML da Codename
+		for (node in xmlRoot.elements()) {
+			if (node.nodeName == "anim") {
+				var animName:String = node.get("name");
+				var prefix:String = node.get("anim");
+				var fps:Int = node.exists("fps") ? Std.parseInt(node.get("fps")) : 24;
+				var loop:Bool = (node.exists("loop") && node.get("loop") == "true");
+				var offX:Int = node.exists("x") ? Std.parseInt(node.get("x")) : 0;
+				var offY:Int = node.exists("y") ? Std.parseInt(node.get("y")) : 0;
+
+				var indices:Array<Int> = [];
+				if (node.exists("indices")) {
+					var rawIndices:String = node.get("indices");
+					for (part in rawIndices.split(",")) {
+						part = part.trim();
+						if (part.indexOf("..") > -1) {
+							var range = part.split("..");
+							var start = Std.parseInt(range[0]);
+							var end = Std.parseInt(range[1]);
+							if (start != null && end != null) {
+								for (idx in start...end + 1) indices.push(idx);
+							}
+						} else {
+							var val = Std.parseInt(part);
+							if (val != null) indices.push(val);
+						}
+					}
+				}
+
+				fakeJson.animations.push({
+					anim: animName,
+					name: prefix,
+					fps: fps,
+					loop: loop,
+					indices: indices,
+					offsets: [offX, offY]
+				});
+			}
+		}
+
+		// Carrega usando a própria função da Psych (mantendo AnimateAtlas, GPU cache, etc.)
+		loadCharacterFile(fakeJson);
+
+		// Regra da Codename: se isPlayer != playerOffsets, inverte singLEFT e singRIGHT!
+		if (isPlayer != playerOffsets) {
+			swapLeftRightAnimations();
+		}
+	}
+
+	public function swapLeftRightAnimations():Void
+	{
+		var variants:Array<String> = ['', '-alt', 'miss', 'miss-alt'];
+		for (v in variants) {
+			var leftAnim = animation.getByName('singLEFT$v');
+			var rightAnim = animation.getByName('singRIGHT$v');
+			if (leftAnim != null && rightAnim != null) {
+				var tempFrames = leftAnim.frames;
+				leftAnim.frames = rightAnim.frames;
+				rightAnim.frames = tempFrames;
+
+				var leftOff = animOffsets.get('singLEFT$v');
+				var rightOff = animOffsets.get('singRIGHT$v');
+				if (leftOff != null && rightOff != null) {
+					animOffsets.set('singLEFT$v', rightOff);
+					animOffsets.set('singRIGHT$v', leftOff);
+				}
+			}
+		}
+	}			
 
 	override function update(elapsed:Float)
 	{
