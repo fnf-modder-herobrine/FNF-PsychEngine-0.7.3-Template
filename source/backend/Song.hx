@@ -143,8 +143,168 @@ class Song
 		return songJson;
 	}
 
-	public static function parseJSONshit(rawJson:String):SwagSong
+		public static function parseJSONshit(rawJson:String):SwagSong
 	{
-		return cast Json.parse(rawJson).song;
+		var parsed:Dynamic = Json.parse(rawJson);
+
+		// Detecta se é uma chart da Codename Engine
+		if (parsed.codenameChart == true || parsed.strumLines != null)
+		{
+			return convertCodenameChart(parsed);
+		}
+
+		return cast parsed.song;
+	}
+
+	private static function convertCodenameChart(cData:Dynamic):SwagSong
+	{
+		var songName:String = (cData.meta != null && cData.meta.name != null) ? cData.meta.name : "Test";
+		var bpm:Float = (cData.meta != null && cData.meta.bpm != null) ? cData.meta.bpm : 150.0;
+		var needsVoices:Bool = (cData.meta != null && cData.meta.needsVoices != null) ? cData.meta.needsVoices : true;
+
+		var swagSong:SwagSong = {
+			song: songName,
+			notes: [],
+			events: [],
+			bpm: bpm,
+			needsVoices: needsVoices,
+			speed: cData.scrollSpeed != null ? cData.scrollSpeed : 1.0,
+			player1: 'bf',
+			player2: 'dad',
+			gfVersion: 'gf',
+			stage: cData.stage != null ? cData.stage : 'stage',
+			extraLines: []
+		};
+
+		var sLines:Array<Dynamic> = cData.strumLines != null ? cData.strumLines : [];
+		var noteTypes:Array<String> = cData.noteTypes != null ? cData.noteTypes : [];
+		var stepCrochet:Float = (60 / bpm) * 1000 / 4;
+
+		// 1. Mapeia personagens e cria extraLines para a 3ª strumline em diante
+		for (i in 0...sLines.length)
+		{
+			var line = sLines[i];
+			var chars:Array<String> = line.characters != null ? line.characters : ['bf'];
+			var mainChar:String = chars.length > 0 ? chars[0] : 'bf';
+
+			if (i == 0)
+			{
+				swagSong.player2 = mainChar;
+			}
+			else if (i == 1)
+			{
+				swagSong.player1 = mainChar;
+			}
+			else
+			{
+				swagSong.extraLines.push({
+					chars: chars,
+					player: (line.type == 1), // 1 = PLAYER na Codename
+					tag: line.position != null ? line.position : 'extra_$i',
+					hideNotes: (line.visible == false) // Mapeia visible: false da Codename para seu hideNotes!
+				});
+			}
+		}
+
+		// 2. Converte eventos da Codename (Camera Movement, BPM Change, etc.)
+		var camEvents:Array<Dynamic> = [];
+		if (cData.events != null)
+		{
+			var eventsList:Array<Dynamic> = cData.events;
+			for (ev in eventsList)
+			{
+				var evName:String = ev.name;
+				var evTime:Float = ev.time;
+				var params:Array<Dynamic> = ev.params != null ? ev.params : [];
+
+				if (evName == "Camera Movement")
+				{
+					camEvents.push({time: evTime, target: params[0]});
+				}
+				else if (evName == "BPM Change")
+				{
+					camEvents.push({time: evTime, bpm: params[0]});
+				}
+				else
+				{
+					// Outros eventos vão para o array de eventos da Psych
+					var v1:String = params.length > 0 ? Std.string(params[0]) : "";
+					var v2:String = params.length > 1 ? Std.string(params[1]) : "";
+					swagSong.events.push([evTime, [[evName, v1, v2]]]);
+				}
+			}
+		}
+
+		// Helper para garantir que a seção exista
+		function getOrCreateSection(secIdx:Int):SwagSection
+		{
+			while (swagSong.notes.length <= secIdx)
+			{
+				swagSong.notes.push({
+					sectionBeats: 4,
+					bpm: bpm,
+					changeBPM: false,
+					mustHitSection: true,
+					gfSection: false,
+					sectionNotes: [],
+					altAnim: false
+				});
+			}
+			return swagSong.notes[secIdx];
+		}
+
+		// Aplica mudanças de câmera e BPM nas seções
+		for (ce in camEvents)
+		{
+			var secIdx:Int = Math.floor(ce.time / (stepCrochet * 16));
+			if (secIdx < 0) secIdx = 0;
+			var sec = getOrCreateSection(secIdx);
+
+			if (ce.target != null)
+			{
+				sec.mustHitSection = (ce.target == 1);
+				sec.gfSection = (ce.target == 2);
+			}
+			if (ce.bpm != null)
+			{
+				sec.changeBPM = true;
+				sec.bpm = ce.bpm;
+			}
+		}
+
+		// 3. Converte todas as notas das StrumLines
+		for (lineIdx in 0...sLines.length)
+		{
+			var notes:Array<Dynamic> = sLines[lineIdx].notes;
+			if (notes == null) continue;
+
+			for (n in notes)
+			{
+				var time:Float = n.time;
+				var secIdx:Int = Math.floor(time / (stepCrochet * 16));
+				if (secIdx < 0) secIdx = 0;
+				var sec = getOrCreateSection(secIdx);
+
+				var mappedData:Int = n.id;
+				if (lineIdx == 0)
+				{
+					if (sec.mustHitSection) mappedData += 4;
+				}
+				else if (lineIdx == 1)
+				{
+					if (!sec.mustHitSection) mappedData += 4;
+				}
+				else
+				{
+					// Vai direto para suas extraLines (8-11, 12-15, etc.)
+					mappedData = (lineIdx * 4) + n.id;
+				}
+
+				var typeName:String = (n.type != null && n.type > 0 && noteTypes[n.type - 1] != null) ? noteTypes[n.type - 1] : "";
+				sec.sectionNotes.push([time, mappedData, n.sLen != null ? n.sLen : 0, typeName]);
+			}
+		}
+
+		return swagSong;
 	}
 }
