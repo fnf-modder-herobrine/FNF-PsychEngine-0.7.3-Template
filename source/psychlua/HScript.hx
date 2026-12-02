@@ -149,6 +149,7 @@ class HScript extends SScript
         set('Reflect', Reflect);
         set('Json', haxe.Json);
 		set('WiggleEffect', shaders.WiggleEffect);
+		set('MultiThreadedScript', psychlua.MultiThreadedScript);
 
 		// Functions & Variables
 		set('setVar', function(name:String, value:Dynamic) {
