@@ -641,6 +641,21 @@ class PlayState extends MusicBeatState
 					initHScript(folder + file);
 				#end
 			}
+					// SCRIPTS ESTILO CODENAME ENGINE (songs/musica/scripts/)
+		#if (LUA_ALLOWED || HSCRIPT_ALLOWED)
+		for (folder in Mods.directoriesWithFile(Paths.getSharedPath(), 'songs/$songName/scripts/'))
+			for (file in Paths.readDirectory(folder))
+			{
+				#if LUA_ALLOWED
+				if(file.toLowerCase().endsWith('.lua'))
+					new FunkinLua(folder + file);
+				#end
+
+				#if HSCRIPT_ALLOWED
+				if(file.toLowerCase().endsWith('.hx'))
+					initHScript(folder + file);
+				#end
+			}
 		#end
 
 		#if mobile
@@ -895,7 +910,10 @@ function createExtraCharacters():Void
 				variables.set(ci == 0 ? base : base + (ci + 1), c); // 1º = "pico", 2º = "pico2"...
 			}
 		}
-		extraChars.push(list);
+	    extraChars.push(list);
+		// --- ADICIONE ESTAS 2 LINHAS ---
+		extraNotesVisible.push(line.hideNotes != true);
+		extraTags.push(base);
 	}
 }
 
@@ -1373,16 +1391,22 @@ public function getSingers(note:Note, isPlayer:Bool):Array<Character>
 
 		curSong = songData.song;
 
-		vocals = new FlxSound();
+				vocals = new FlxSound();
 		opponentVocals = new FlxSound();
+		var cVocalsSuffix:String = (songData.vocalsSuffix != null && songData.vocalsSuffix.length > 0) ? songData.vocalsSuffix : "";
+		var cInstSuffix:String = (songData.instSuffix != null && songData.instSuffix.length > 0) ? songData.instSuffix : "";
+
 		try
 		{
 			if (songData.needsVoices)
 			{
-				var playerVocals = Paths.voices(songData.song, (boyfriend.vocalsFile == null || boyfriend.vocalsFile.length < 1) ? 'Player' : boyfriend.vocalsFile);
+				var pSuffix:String = (boyfriend.vocalsFile == null || boyfriend.vocalsFile.length < 1) ? 'Player' : boyfriend.vocalsFile;
+				var playerVocals = Paths.voices(songData.song, pSuffix + cVocalsSuffix);
+				if (playerVocals == null && cVocalsSuffix != "") playerVocals = Paths.voices(songData.song, cVocalsSuffix);
 				vocals.loadEmbedded(playerVocals != null ? playerVocals : Paths.voices(songData.song));
 				
-				var oppVocals = Paths.voices(songData.song, (dad.vocalsFile == null || dad.vocalsFile.length < 1) ? 'Opponent' : dad.vocalsFile);
+				var oSuffix:String = (dad.vocalsFile == null || dad.vocalsFile.length < 1) ? 'Opponent' : dad.vocalsFile;
+				var oppVocals = Paths.voices(songData.song, oSuffix + cVocalsSuffix);
 				if(oppVocals != null) opponentVocals.loadEmbedded(oppVocals);
 			}
 		}
@@ -1397,11 +1421,11 @@ public function getSingers(note:Note, isPlayer:Bool):Array<Character>
 
 		inst = new FlxSound();
 		try {
-			inst.loadEmbedded(Paths.inst(songData.song));
+			var instSound = (cInstSuffix != "") ? Paths.inst(songData.song, cInstSuffix) : null;
+			inst.loadEmbedded(instSound != null ? instSound : Paths.inst(songData.song));
 		}
 		catch(e:Dynamic) {}
 		FlxG.sound.list.add(inst);
-
 		notes = new FlxTypedGroup<Note>();
 		noteGroup.add(notes);
 
@@ -2008,11 +2032,11 @@ for (n in unspawnNotes) // sustains da nota principal herdam a lista
 		var newPercent:Null<Float> = FlxMath.remapToRange(FlxMath.bound(healthBar.valueFunction(), healthBar.bounds.min, healthBar.bounds.max), healthBar.bounds.min, healthBar.bounds.max, 0, 100);
 		healthBar.percent = (newPercent != null ? newPercent : 0);
 
-		iconP1.animation.curAnim.curFrame = (healthBar.percent < 20) ? 1 : 0; //If health is under 20%, change player icon to frame 1 (losing icon), otherwise, frame 0 (normal)
-		iconP2.animation.curAnim.curFrame = (healthBar.percent > 80) ? 1 : 0; //If health is over 80%, change opponent icon to frame 1 (losing icon), otherwise, frame 0 (normal)
+		iconP1.updateIconAnim(healthBar.percent);
+		iconP2.updateIconAnim(100 - healthBar.percent);
 		return health;
 	}
-
+	
 	function openPauseMenu()
 	{
 		FlxG.camera.followLerp = 0;
