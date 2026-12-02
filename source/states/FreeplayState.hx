@@ -88,6 +88,9 @@ class FreeplayState extends MusicBeatState
 		}
 		Mods.loadTopMod();
 
+		// --- SCANNER DE MÚSICAS CODENAME ENGINE (meta.json / pastas avulsas) ---
+		loadCodenameFreeplaySongs();
+
 		bg = new FlxSprite().loadGraphic(Paths.image('menuDesat'));
 		bg.antialiasing = ClientPrefs.data.antialiasing;
 		add(bg);
@@ -98,7 +101,7 @@ class FreeplayState extends MusicBeatState
 
 		for (i in 0...songs.length)
 		{
-			var songText:Alphabet = new Alphabet(90, 320, songs[i].songName, true);
+			var songText:Alphabet = new Alphabet(90, 320, songs[i].displayName, true);
 			songText.targetY = i;
 			grpSongs.add(songText);
 
@@ -200,6 +203,92 @@ class FreeplayState extends MusicBeatState
 	public function addSong(songName:String, weekNum:Int, songCharacter:String, color:Int)
 	{
 		songs.push(new SongMetadata(songName, weekNum, songCharacter, color));
+	}
+	
+	function loadCodenameFreeplaySongs():Void
+	{
+		var existingNames:Array<String> = [for (s in songs) Paths.formatToSongPath(s.songName)];
+		var foldersToScan:Array<String> = [];
+
+		#if MODS_ALLOWED
+		var modDirs:Array<String> = [Paths.mods('data/'), Paths.mods('songs/')];
+		if (Mods.currentModDirectory != null && Mods.currentModDirectory.length > 0) {
+			modDirs.push(Paths.mods(Mods.currentModDirectory + '/data/'));
+			modDirs.push(Paths.mods(Mods.currentModDirectory + '/songs/'));
+		}
+		for (baseDir in modDirs) {
+			if (sys.FileSystem.exists(baseDir)) {
+				for (sub in Paths.readDirectory(baseDir)) {
+					var full = haxe.io.Path.join([baseDir, sub]);
+					if (sys.FileSystem.isDirectory(full)) {
+						var formatted = Paths.formatToSongPath(sub);
+						if (!existingNames.contains(formatted)) {
+							existingNames.push(formatted);
+							foldersToScan.push(sub);
+						}
+					}
+				}
+			}
+		}
+		#end
+
+		for (songFolder in foldersToScan) {
+			var formatted = Paths.formatToSongPath(songFolder);
+			var metaRaw:String = null;
+
+			#if MODS_ALLOWED
+			var m1 = Paths.modsJson('$formatted/meta');
+			var m2 = Paths.mods('songs/$formatted/meta.json');
+			if (sys.FileSystem.exists(m1)) metaRaw = sys.io.File.getContent(m1);
+			else if (sys.FileSystem.exists(m2)) metaRaw = sys.io.File.getContent(m2);
+			#end
+
+						if (metaRaw != null) {
+				try {
+					var meta:Dynamic = haxe.Json.parse(metaRaw);
+					var dName:String = meta.displayName != null ? meta.displayName : songFolder;
+					var iconName:String = meta.icon != null ? meta.icon : 'face';
+					var col:Int = -7179779;
+					if (meta.color != null) {
+						var parsedCol = FlxColor.fromString(Std.string(meta.color));
+						if (parsedCol != null) col = parsedCol;
+					}
+
+					// --- SUBSTITUA DAQUI ATÉ O songs.push(...) POR ESTE BLOCO ---
+					var diffs:Array<String> = (meta.difficulties != null && meta.difficulties.length > 0) ? meta.difficulties.copy() : ["easy", "normal", "hard"];
+					var songMetaObj = new SongMetadata(songFolder, 0, iconName, col, dName, diffs);
+					for (d in diffs) songMetaObj.variantList.push(null);
+
+					if (meta.variants != null) {
+						var vars:Array<String> = meta.variants;
+						for (v in vars) {
+							var vRaw:String = null;
+							#if MODS_ALLOWED
+							var vm1 = Paths.modsJson('$formatted/meta-$v');
+							var vm2 = Paths.mods('songs/$formatted/meta-$v.json');
+							if (sys.FileSystem.exists(vm1)) vRaw = sys.io.File.getContent(vm1);
+							else if (sys.FileSystem.exists(vm2)) vRaw = sys.io.File.getContent(vm2);
+							#end
+
+							if (vRaw != null) {
+								var vMeta:Dynamic = haxe.Json.parse(vRaw);
+								songMetaObj.variantsMeta.set(v, vMeta);
+								var vDiffs:Array<String> = (vMeta.difficulties != null && vMeta.difficulties.length > 0) ? vMeta.difficulties : ["normal"];
+								for (vd in vDiffs) {
+									songMetaObj.codenameDifficulties.push(vd);
+									songMetaObj.variantList.push(v);
+								}
+							}
+						}
+					}
+
+					songs.push(songMetaObj);
+					// ----------------------------------------------------------
+				} catch (e:Dynamic) {
+					trace('Erro ao ler meta.json de $songFolder: $e');
+				}
+			}
+		}
 	}
 
 	function weekIsLocked(name:String):Bool {
@@ -632,6 +721,9 @@ class FreeplayState extends MusicBeatState
 		Mods.currentModDirectory = songs[curSelected].folder;
 		PlayState.storyWeek = songs[curSelected].week;
 		Difficulty.loadFromWeek();
+		if (songs[curSelected].codenameDifficulties != null) {
+			Difficulty.list = songs[curSelected].codenameDifficulties.copy();
+		}
 		
 		var savedDiff:String = songs[curSelected].lastDifficulty;
 		var lastDiff:Int = Difficulty.list.indexOf(lastDifficultyName);
@@ -701,18 +793,26 @@ class FreeplayState extends MusicBeatState
 class SongMetadata
 {
 	public var songName:String = "";
+	public var displayName:String = "";
 	public var week:Int = 0;
 	public var songCharacter:String = "";
 	public var color:Int = -7179779;
 	public var folder:String = "";
 	public var lastDifficulty:String = null;
+	public var codenameDifficulties:Array<String> = null;
 
-	public function new(song:String, week:Int, songCharacter:String, color:Int)
+	// --- SUPORTE A VARIANTES CODENAME ---
+	public var variantList:Array<String> = []; // Guarda qual variante pertence a cada índice de dificuldade
+	public var variantsMeta:Map<String, Dynamic> = new Map(); // Guarda o meta-<variante>.json
+
+	public function new(song:String, week:Int, songCharacter:String, color:Int, ?displayName:String = null, ?codenameDifficulties:Array<String> = null)
 	{
 		this.songName = song;
+		this.displayName = (displayName != null && displayName.length > 0) ? displayName : song;
 		this.week = week;
 		this.songCharacter = songCharacter;
 		this.color = color;
+		this.codenameDifficulties = codenameDifficulties;
 		this.folder = Mods.currentModDirectory;
 		if(this.folder == null) this.folder = '';
 	}
