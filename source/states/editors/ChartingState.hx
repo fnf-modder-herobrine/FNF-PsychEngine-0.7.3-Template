@@ -1443,6 +1443,17 @@ add(nextPageBtn);
 		tab_group_data.add(check_disableNoteRGB);
 		
 		tab_group_data.add(reloadNotesButton);
+		// Adicione dentro de addDataUI()
+var exportCodenameBtn:FlxButton = new FlxButton(170, 25, "Export Codename", function() {
+    exportCodenameChart();
+});
+
+var importCodenameBtn:FlxButton = new FlxButton(170, 55, "Import Codename", function() {
+    importCodenameChart();
+});
+
+       tab_group_data.add(exportCodenameBtn);
+       tab_group_data.add(importCodenameBtn);
 		tab_group_data.add(noteSkinInputText);
 		tab_group_data.add(noteSplashesInputText);
 
@@ -3616,6 +3627,207 @@ _song.notes[curSec].sectionNotes.push([noteStrum, pageBase + ((noteData - pageBa
 		if(_song.notes[section] != null) val = _song.notes[section].sectionBeats;
 		return val != null ? val : 4;
 	}
+	
+	function exportCodenameChart():Void
+{
+    var codenameData:Dynamic = {
+        codenameChart: true,
+        strumLines: [],
+        noteTypes: curNoteTypes.filter(function(t) return t != ''),
+        events: [],
+        scrollSpeed: _song.speed,
+        stage: _song.stage
+    };
+
+    // 1. Cria as StrumLines principais (0 = Oponente, 1 = Player, 2 = GF)
+    var oppLine:Dynamic = {
+        characters: [_song.player2],
+        type: 0,
+        position: "dad",
+        notes: [],
+        keyCount: 4
+    };
+    var bfLine:Dynamic = {
+        characters: [_song.player1],
+        type: 1,
+        position: "boyfriend",
+        notes: [],
+        keyCount: 4
+    };
+    var gfLine:Dynamic = {
+        characters: [_song.gfVersion],
+        type: 2,
+        position: "girlfriend",
+        notes: [],
+        keyCount: 4,
+        visible: false
+    };
+
+    // Adiciona suas extraLines (strumPage > 0) como novas StrumLines na Codename
+    var extraStrumLines:Array<Dynamic> = [];
+    if (_song.extraLines != null) {
+        for (xl in _song.extraLines) {
+            extraStrumLines.push({
+                characters: xl.chars != null ? xl.chars : ["bf"],
+                type: xl.player ? 1 : 0,
+                position: xl.player ? "boyfriend" : "dad",
+                notes: [],
+                keyCount: 4
+            });
+        }
+    }
+
+    // 2. Converte as notas das seções para as StrumLines
+    for (sec in _song.notes) {
+        for (note in sec.sectionNotes) {
+            var time:Float = note[0];
+            var rawData:Int = Std.int(note[1]);
+            var susLen:Float = note[2];
+            var noteType:String = note[3];
+            var typeIndex:Int = (noteType != null && noteType != "") ? codenameData.noteTypes.indexOf(noteType) + 1 : 0;
+
+            var cNote:Dynamic = {
+                time: time,
+                id: rawData % 4,
+                sLen: susLen,
+                type: typeIndex
+            };
+
+            if (rawData >= 8) {
+                var extraIdx:Int = Std.int(rawData / 4) - 2;
+                if (extraStrumLines[extraIdx] != null) extraStrumLines[extraIdx].notes.push(cNote);
+            } else {
+                var isMustHit:Bool = sec.mustHitSection;
+                if (rawData > 3) isMustHit = !isMustHit;
+
+                if (sec.gfSection && ((sec.mustHitSection && rawData < 4) || (!sec.mustHitSection && rawData > 3))) {
+                    gfLine.notes.push(cNote);
+                } else if (isMustHit) {
+                    bfLine.notes.push(cNote);
+                } else {
+                    oppLine.notes.push(cNote);
+                }
+            }
+        }
+    }
+
+    codenameData.strumLines.push(oppLine);
+    codenameData.strumLines.push(bfLine);
+    if (gfLine.notes.length > 0) codenameData.strumLines.push(gfLine);
+    for (xl in extraStrumLines) codenameData.strumLines.push(xl);
+
+    // 3. Converte Eventos e Câmera (mustHitSection -> Camera Movement)
+    var lastMustHit:Null<Bool> = null;
+    for (i in 0..._song.notes.length) {
+        var sec = _song.notes[i];
+        if (lastMustHit == null || lastMustHit != sec.mustHitSection) {
+            lastMustHit = sec.mustHitSection;
+            codenameData.events.push({
+                name: "Camera Movement",
+                time: sectionStartTime(i - curSec),
+                params: [sec.mustHitSection ? 1 : 0]
+            });
+        }
+        if (sec.changeBPM) {
+            codenameData.events.push({
+                name: "BPM Change",
+                time: sectionStartTime(i - curSec),
+                params: [sec.bpm]
+            });
+        }
+    }
+
+    // 4. Gera o meta.json separado (Padrão Codename)
+    var metaData:Dynamic = {
+        displayName: _song.song,
+        bpm: _song.bpm,
+        beatsPerMeasure: 4,
+        stepsPerBeat: 4,
+        icon: characterData.iconP2,
+        needsVoices: _song.needsVoices,
+        difficulties: ["easy", "normal", "hard"]
+    };
+
+    var chartJson:String = haxe.Json.stringify(codenameData, "\t");
+    var metaJson:String = haxe.Json.stringify(metaData, "\t");
+
+    #if mobile
+    StorageUtil.saveContent('${Paths.formatToSongPath(_song.song)}-codename.json', chartJson);
+    StorageUtil.saveContent('meta.json', metaJson);
+    #else
+    var fileRef = new FileReference();
+    fileRef.save(chartJson, '${Paths.formatToSongPath(_song.song)}-codename.json');
+    #end
+}
+
+function importCodenameChart():Void
+{
+    var _openFile = new FileReference();
+    _openFile.addEventListener(Event.SELECT, function(_) {
+        _openFile.addEventListener(Event.COMPLETE, function(_) {
+            var rawJson:String = _openFile.data.toString();
+            var cData:Dynamic = Json.parse(rawJson);
+
+            if (cData.codenameChart != true || cData.strumLines == null) {
+                trace("Este arquivo não é uma chart válida da Codename Engine!");
+                return;
+            }
+
+            // Limpa notas atuais
+            for (sec in _song.notes) sec.sectionNotes = [];
+            _song.extraLines = [];
+            if (cData.scrollSpeed != null) _song.speed = cData.scrollSpeed;
+            if (cData.stage != null) _song.stage = cData.stage;
+
+            var sLines:Array<Dynamic> = cData.strumLines;
+            var noteTypes:Array<String> = cData.noteTypes != null ? cData.noteTypes : [];
+
+            for (lineIdx in 0...sLines.length) {
+                var line = sLines[lineIdx];
+                var charName:String = (line.characters != null && line.characters.length > 0) ? line.characters[0] : "bf";
+
+                // Mapeia personagens principais ou cria extraLines para as páginas seguintes
+                if (lineIdx == 0) _song.player2 = charName;
+                else if (lineIdx == 1) _song.player1 = charName;
+                else {
+                    _song.extraLines.push({
+                        chars: line.characters,
+                        player: (line.type == 1)
+                    });
+                }
+
+                var notes:Array<Dynamic> = line.notes;
+                if (notes == null) continue;
+
+                for (n in notes) {
+                    var time:Float = n.time;
+                    var secIndex:Int = Math.floor(time / (Conductor.stepCrochet * 16));
+                    while (_song.notes.length <= secIndex) addSection();
+
+                    var sec = _song.notes[secIndex];
+                    var mappedData:Int = n.id;
+
+                    if (lineIdx == 0) { // Oponente
+                        if (sec.mustHitSection) mappedData += 4;
+                    } else if (lineIdx == 1) { // Player
+                        if (!sec.mustHitSection) mappedData += 4;
+                    } else { // Extra StrumLines (vão para strumPage >= 1)
+                        mappedData = (lineIdx * 4) + n.id;
+                    }
+
+                    var typeName:String = (n.type != null && n.type > 0) ? noteTypes[n.type - 1] : "";
+                    sec.sectionNotes.push([time, mappedData, n.sLen != null ? n.sLen : 0, typeName]);
+                }
+            }
+
+            updateJsonData();
+            updateHeads();
+            updateGrid();
+        });
+        _openFile.load();
+    });
+    _openFile.browse();
+}
 }
 
 class AttachedFlxText extends FlxText
