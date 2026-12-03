@@ -324,7 +324,11 @@ class Character extends FlxSprite
 			],
 			flip_x: (xmlRoot.exists("flipX") && xmlRoot.get("flipX") == "true"),
 			no_antialiasing: (xmlRoot.exists("antialiasing") && xmlRoot.get("antialiasing") == "false"),
-			healthbar_colors:,
+			healthbar_colors: [
+			 161,
+			 161,
+			 161
+			],	
 			vocals_file: ""
 		};
 
