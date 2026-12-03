@@ -90,7 +90,7 @@ class Character extends FlxSprite
 	public var editorIsPlayer:Null<Bool> = null;
 		// --- RECURSOS DA CODENAME ENGINE ---
 	public var gameOverCharacter:String = 'bf-dead';
-	public var globalOffset:Array<Float> =;
+	public var globalOffset:Array<Float> = [];
 	public var playerOffsets:Bool = false;
 
 	public function new(x:Float, y:Float, ?character:String = 'bf', ?isPlayer:Bool = false)
